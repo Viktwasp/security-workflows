@@ -1,0 +1,71 @@
+name: Security Scan
+
+on:
+  workflow_call:
+    inputs:
+      block_on_secrets:
+        description: 'Bloquear el PR si TruffleHog detecta secretos'
+        type: boolean
+        required: false
+        default: true
+      block_on_iac:
+        description: 'Bloquear el PR si Checkov detecta misconfigurations en IaC'
+        type: boolean
+        required: false
+        default: true
+      block_on_sast:
+        description: 'Bloquear el PR si Semgrep detecta vulnerabilidades'
+        type: boolean
+        required: false
+        default: false
+      iac_directory:
+        description: 'Directorio con el código de IaC a escanear con Checkov'
+        type: string
+        required: false
+        default: '.'
+
+jobs:
+  secrets-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: TruffleHog - Scan for secrets
+        uses: trufflesecurity/trufflehog@v3.97.0
+        continue-on-error: ${{ !inputs.block_on_secrets }}
+        with:
+          extra_args: --results=verified,unknown
+
+  iac-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+
+      - name: Checkov - Scan IaC for misconfigurations
+        uses: bridgecrewio/checkov-action@v12.3117.0
+        continue-on-error: ${{ !inputs.block_on_iac }}
+        with:
+          directory: ${{ inputs.iac_directory }}
+          output_format: cli
+
+  sast-scan:
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep:1.173.0
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+
+      # Este job usa Semgrep Community Edition (gratuito, sin login).
+      # El ruleset p/owasp-top-ten incluye reglas Pro que requieren una cuenta
+      # de pago de Semgrep (semgrep.dev) — sin token, esas reglas se omiten
+      # automáticamente y solo corre el subconjunto de reglas Community.
+      # Para cobertura más profunda, la organización puede migrar este job
+      # a `semgrep ci` con SEMGREP_APP_TOKEN.
+      - name: Semgrep CE - Scan for OWASP Top 10 vulnerabilities
+        continue-on-error: ${{ !inputs.block_on_sast }}
+        run: semgrep scan --config p/owasp-top-ten --metrics=off
